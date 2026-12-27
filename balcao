@@ -93,9 +93,16 @@ preparar_dependencias() {
     erro "o Docker não enxerga $RAIZ. Compartilhe essa pasta com o Docker ou clone dentro da sua pasta de usuário."
   fi
   node_avulso node harness/instalar.mjs --checar && return 0
-  # npm ci apaga node_modules: quem estiver usando precisa parar antes.
-  compose stop api worker web >/dev/null 2>&1 || true
+  # npm ci apaga node_modules: quem estiver usando para antes e volta depois.
+  local servico rodando=""
+  for servico in $(compose ps --status running --services 2>/dev/null); do
+    case "$servico" in api | worker | web) rodando="$rodando $servico" ;; esac
+  done
+  # shellcheck disable=SC2086
+  [ -z "$rodando" ] || compose stop $rodando >/dev/null 2>&1
   node_avulso node harness/instalar.mjs
+  # shellcheck disable=SC2086
+  [ -z "$rodando" ] || compose start $rodando >/dev/null 2>&1
 }
 
 ativar_hook() {
