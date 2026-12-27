@@ -1,0 +1,13 @@
+{
+  "name": "balcao-harness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Ferramentas dos gates, isoladas para não virarem dependência de api/ nem de web/.",
+  "devDependencies": {
+    "eslint": "10.17.0",
+    "knip": "6.59.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.77.0"
+  }
+}

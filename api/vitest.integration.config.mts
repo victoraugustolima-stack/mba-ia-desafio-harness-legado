@@ -1,15 +1,9 @@
 import { defineConfig } from 'vitest/config'
 
-try {
-  process.loadEnvFile('.env')
-} catch {}
-
+// DATABASE_URL vem do ./balcao integracao e aponta para o banco balcao_test da cópia.
 export default defineConfig({
   test: {
     include: ['test/integration/**/*.test.ts'],
     fileParallelism: false,
-    env: {
-      DATABASE_URL: process.env.DATABASE_URL_TEST || '',
-    },
   },
 })

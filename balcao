@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# Entrada única do Balcão. Precisa só de Bash, Git e Docker: o Node roda em container.
+set -euo pipefail
+
+RAIZ=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+ESTADO="$RAIZ/.balcao"
+
+# A identidade da cópia vem do caminho dela: duas pastas nunca dividem nada, nem que uma seja cópia da outra.
+HASH=$(printf '%s' "$RAIZ" | git hash-object --stdin | cut -c1-8)
+NOME=$(basename "$RAIZ" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-' | cut -c1-30)
+PROJETO="balcao-${NOME%-}-$HASH"
+
+export BALCAO_NODE_IMAGE=node:22-bookworm
+export BALCAO_RAIZ="$RAIZ"
+export BALCAO_ANEXOS="$ESTADO/anexos"
+export BALCAO_BANCO="balcao_$HASH"
+export BALCAO_UID="$(id -u):$(id -g)"
+export BALCAO_PORTA_API=0 BALCAO_PORTA_WEB=0 BALCAO_PORTA_DB=0
+
+uso() {
+  cat <<'FIM'
+Uso: ./balcao <comando>
+
+  subir                     sobe banco, API, worker e front desta cópia (pode repetir)
+  derrubar [--limpar]       derruba esta cópia; --limpar também apaga o banco e os anexos dela
+  info                      mostra endereços, banco e pasta de anexos desta cópia
+  gates [--so a,b]          roda os gates (tipos, lint, testes, arquitetura, sobras)
+  caixa-preta               roda a suíte blackbox/ contra esta cópia (precisa estar no ar)
+  integracao                roda api/test/integration num banco de teste desta cópia
+  npm <pasta> <args...>     roda npm no container; ex.: ./balcao npm api install --save-dev x
+  compose <args...>         docker compose desta cópia; ex.: ./balcao compose logs api
+FIM
+}
+
+erro() { echo "ERRO: $*" >&2; exit 1; }
+
+compose() { docker compose -p "$PROJETO" --project-directory "$RAIZ" -f "$RAIZ/docker-compose.yml" "$@"; }
+
+exigir_docker() {
+  docker info >/dev/null 2>&1 || erro "o Docker não está respondendo. Inicie o Docker e tente de novo."
+  # No Docker rootless, o root do container é o próprio usuário da máquina.
+  if docker info --format '{{.SecurityOptions}}' | grep -q rootless; then export BALCAO_UID=0:0; fi
+}
+
+carregar_portas() {
+  [ -f "$ESTADO/portas" ] || return 0
+  local nome valor
+  while IFS='=' read -r nome valor; do
+    case "$nome" in
+      BALCAO_PORTA_API | BALCAO_PORTA_WEB | BALCAO_PORTA_DB) export "$nome=$valor" ;;
+    esac
+  done <"$ESTADO/portas"
+}
+
+# "localhost" cobre IPv4 e IPv6; a lista do Docker cobre portas publicadas que o host não enxerga.
+porta_ocupada() {
+  (exec 3<>"/dev/tcp/localhost/$1") 2>/dev/null && return 0
+  docker ps --format '{{.Ports}}' | grep -q ":$1->"
+}
+
+porta_minha() {
+  docker ps --filter "label=com.docker.compose.project=$PROJETO" --format '{{.Ports}}' | grep -q ":$1->"
+}
+
+# Mantém as portas da subida anterior enquanto servirem; troca só as que outro processo tomou.
+escolher_portas() {
+  local nome atual escolhidas=" "
+  local candidata=$((20000 + 16#$HASH % 10000 + RANDOM % 50))
+  for nome in BALCAO_PORTA_API BALCAO_PORTA_WEB BALCAO_PORTA_DB; do
+    atual=${!nome}
+    if [ "$atual" = 0 ] || { ! porta_minha "$atual" && porta_ocupada "$atual"; }; then
+      while [[ "$escolhidas" == *" $candidata "* ]] || porta_ocupada "$candidata"; do
+        candidata=$((candidata + 1))
+      done
+      export "$nome=$candidata"
+      atual=$candidata
+      candidata=$((candidata + 1))
+    fi
+    escolhidas="$escolhidas$atual "
+  done
+  printf 'BALCAO_PORTA_API=%s\nBALCAO_PORTA_WEB=%s\nBALCAO_PORTA_DB=%s\n' \
+    "$BALCAO_PORTA_API" "$BALCAO_PORTA_WEB" "$BALCAO_PORTA_DB" >"$ESTADO/portas"
+}
+
+node_avulso() {
+  docker run --rm --init -u "$BALCAO_UID" -e HOME=/tmp -e npm_config_update_notifier=false \
+    -v "$RAIZ:/repo" -w /repo "$BALCAO_NODE_IMAGE" "$@"
+}
+
+preparar_dependencias() {
+  if ! node_avulso test -f /repo/balcao; then
+    erro "o Docker não enxerga $RAIZ. Compartilhe essa pasta com o Docker ou clone dentro da sua pasta de usuário."
+  fi
+  node_avulso node harness/instalar.mjs --checar && return 0
+  # npm ci apaga node_modules: quem estiver usando precisa parar antes.
+  compose stop api worker web >/dev/null 2>&1 || true
+  node_avulso node harness/instalar.mjs
+}
+
+ativar_hook() {
+  git -C "$RAIZ" rev-parse --git-dir >/dev/null 2>&1 || return 0
+  git -C "$RAIZ" config core.hooksPath .githooks
+}
+
+informar() {
+  cat <<FIM
+  Front:   http://localhost:$BALCAO_PORTA_WEB
+  API:     http://localhost:$BALCAO_PORTA_API
+  Banco:   postgresql://balcao:balcao@localhost:$BALCAO_PORTA_DB/$BALCAO_BANCO
+  Anexos:  $BALCAO_ANEXOS
+  Projeto: $PROJETO
+FIM
+}
+
+subir() {
+  exigir_docker
+  mkdir -p "$BALCAO_ANEXOS"
+  ativar_hook
+  carregar_portas
+  preparar_dependencias
+
+  local tentativa saida
+  for tentativa in 1 2 3 4 5; do
+    escolher_portas
+    echo "Subindo o banco ..."
+    if saida=$(compose up -d --wait db 2>&1); then
+      echo "Migrando e semeando ..."
+      saida=$(compose run --rm -T --no-deps -w /repo/api ferramentas sh -c \
+        'npx prisma migrate deploy && npm run --silent seed' 2>&1) || erro "a preparação do banco falhou:
+$saida"
+      echo "Subindo API, worker e front ..."
+      if saida=$(compose up -d --wait api worker web 2>&1); then
+        echo
+        echo "Balcão no ar."
+        informar
+        return 0
+      fi
+    fi
+    # Outra cópia pode ter tomado a porta entre a escolha e a subida: escolhe de novo.
+    grep -qiE 'port is already allocated|address already in use|ports are not available' <<<"$saida" || break
+    echo "Porta tomada no meio do caminho; escolhendo outra ..."
+  done
+  echo "$saida" >&2
+  compose logs --tail 30 api worker web >&2 || true
+  erro "a subida falhou."
+}
+
+derrubar() {
+  exigir_docker
+  carregar_portas
+  if [ "${1:-}" = "--limpar" ]; then
+    compose --profile ferramentas down --volumes --remove-orphans
+    rm -rf "$ESTADO"
+    echo "Cópia derrubada; banco e anexos dela apagados."
+  else
+    compose --profile ferramentas down --remove-orphans
+    echo "Cópia derrubada. Banco e anexos guardados para a próxima subida (use --limpar para apagar)."
+  fi
+}
+
+exigir_no_ar() {
+  exigir_docker
+  carregar_portas
+  compose ps --status running --services | grep -qx "$1" || erro "esta cópia não está no ar. Rode ./balcao subir."
+}
+
+comando=${1:-}
+[ $# -gt 0 ] && shift
+case "$comando" in
+  subir) subir ;;
+  derrubar) derrubar "$@" ;;
+  info)
+    [ -f "$ESTADO/portas" ] || erro "esta cópia ainda não subiu. Rode ./balcao subir."
+    carregar_portas
+    informar
+    ;;
+  caixa-preta)
+    exigir_no_ar api
+    compose run --rm -T --no-deps -e API_URL=http://api:4000 -w /repo/blackbox ferramentas \
+      sh -c 'node ../harness/instalar.mjs blackbox && npm test --silent'
+    ;;
+  integracao)
+    exigir_no_ar db
+    compose exec -T db sh -c "psql -U balcao -d $BALCAO_BANCO -tAc \"SELECT 1 FROM pg_database WHERE datname='balcao_test'\" | grep -q 1 || createdb -U balcao balcao_test"
+    compose run --rm -T --no-deps -e DATABASE_URL=postgresql://balcao:balcao@db:5432/balcao_test -w /repo/api ferramentas \
+      sh -c 'npx prisma migrate deploy && npm run --silent test:integration'
+    ;;
+  npm)
+    [ $# -ge 2 ] || erro "uso: ./balcao npm <pasta> <args...>"
+    exigir_docker
+    pasta=$1
+    shift
+    node_avulso npm --prefix "$pasta" "$@"
+    ;;
+  compose)
+    exigir_docker
+    carregar_portas
+    compose "$@"
+    ;;
+  *)
+    uso
+    [ -z "$comando" ] || [ "$comando" = ajuda ] || exit 2
+    ;;
+esac

@@ -1,14 +1,85 @@
+# Usado pelo ./balcao, que define o nome do projeto, as portas, o banco e as pastas desta cópia.
+# Para rodar o compose à mão: ./balcao compose <argumentos>.
+x-node: &node
+  image: ${BALCAO_NODE_IMAGE:?use o ./balcao}
+  user: "${BALCAO_UID:?use o ./balcao}"
+  init: true
+  volumes:
+    - ${BALCAO_RAIZ:?use o ./balcao}:/repo
+    - ${BALCAO_ANEXOS:?use o ./balcao}:/anexos
+  environment: &ambiente
+    HOME: /tmp
+    npm_config_update_notifier: "false"
+    # Polling: em algumas VMs de Docker (ex.: Colima) os eventos de arquivo não chegam ao container.
+    CHOKIDAR_USEPOLLING: "true"
+    CHOKIDAR_INTERVAL: "1000"
+    NODE_ENV: development
+    DATABASE_URL: postgresql://balcao:balcao@db:5432/${BALCAO_BANCO:?use o ./balcao}
+    JWT_SECRET: dev-secret
+    AI_MODE: ${AI_MODE:-fake}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    UPLOAD_DIR: /anexos
+    PORT: "4000"
+    WEB_ORIGIN: http://localhost:${BALCAO_PORTA_WEB:?use o ./balcao}
+    TRIAGE_INTERVAL_MS: "2000"
+
 services:
   db:
     image: postgres:16
     environment:
       POSTGRES_USER: balcao
       POSTGRES_PASSWORD: balcao
-      POSTGRES_DB: balcao
+      POSTGRES_DB: ${BALCAO_BANCO}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${BALCAO_PORTA_DB:?use o ./balcao}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # -h: durante a inicialização o Postgres só atende pelo socket, então o TCP indica que ele está pronto.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "balcao", "-d", "${BALCAO_BANCO}"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  api:
+    <<: *node
+    working_dir: /repo/api
+    command: ["node", "node_modules/tsx/dist/cli.mjs", "watch", "--clear-screen=false", "src/main.ts"]
+    ports:
+      - "127.0.0.1:${BALCAO_PORTA_API:?use o ./balcao}:4000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 2s
+      timeout: 5s
+      retries: 45
+
+  worker:
+    <<: *node
+    working_dir: /repo/api
+    command: ["node", "node_modules/tsx/dist/cli.mjs", "watch", "--clear-screen=false", "src/jobs/triage-worker.ts"]
+
+  web:
+    <<: *node
+    working_dir: /repo/web
+    command: ["node", "node_modules/vite/bin/vite.js", "--host", "0.0.0.0", "--port", "5173", "--strictPort"]
+    environment:
+      HOME: /tmp
+      CHOKIDAR_USEPOLLING: "true"
+      CHOKIDAR_INTERVAL: "1000"
+      VITE_API_URL: http://localhost:${BALCAO_PORTA_API}
+    ports:
+      - "127.0.0.1:${BALCAO_PORTA_WEB}:5173"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 2s
+      timeout: 5s
+      retries: 45
+
+  # Container avulso para instalar, migrar, semear e testar. Não sobe com o ambiente.
+  ferramentas:
+    <<: *node
+    profiles: [ferramentas]
+    working_dir: /repo
 
 volumes:
   pgdata:
