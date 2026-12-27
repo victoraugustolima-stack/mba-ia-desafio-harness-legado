@@ -14,12 +14,12 @@ const CAMINHOS_FIXOS = [
 
 const dentro = (arquivo, pasta) => arquivo === pasta || arquivo.startsWith(`${pasta}/`)
 
-function listar(pasta) {
+function listar(pasta, extensoes = EXTENSOES) {
   if (!existsSync(pasta)) return []
   return readdirSync(pasta, { withFileTypes: true }).flatMap((item) => {
     const caminho = path.join(pasta, item.name)
-    if (item.isDirectory()) return PASTAS_FORA.has(item.name) ? [] : listar(caminho)
-    return EXTENSOES.test(item.name) ? [caminho] : []
+    if (item.isDirectory()) return PASTAS_FORA.has(item.name) ? [] : listar(caminho, extensoes)
+    return extensoes.test(item.name) ? [caminho] : []
   })
 }
 
@@ -227,6 +227,18 @@ export function verificarArquitetura(raiz) {
       const outros = grupo.filter((a) => a !== arquivo).map((a) => path.basename(a))
       violacoes.push({ regra: 'G9', arquivo, detalhe: outros.length ? `ciclo com ${outros.join(', ')}` : 'importa a si mesmo' })
     }
+  }
+
+  // O knip só acusa módulos JS/TS. Os outros arquivos (CSS, imagem, JSON) precisam ser importados por alguém.
+  const usados = new Set(fatos.flatMap((f) => f.imports.map((i) => i.local)))
+  const outros = ['api/src', 'web/src'].flatMap((pasta) => listar(path.join(raiz, pasta), /^(?!.*\.([mc]?[tj]s|[tj]sx)$)/))
+  for (const arquivo of outros.filter((a) => a.endsWith('.css'))) {
+    for (const [, alvo] of readFileSync(arquivo, 'utf8').matchAll(/(?:@import\s+|url\()\s*(?:url\()?["']?([^"')\s;]+)/g)) {
+      usados.add(path.relative(raiz, path.resolve(path.dirname(arquivo), alvo)))
+    }
+  }
+  for (const arquivo of outros.map((a) => path.relative(raiz, a))) {
+    if (!usados.has(arquivo)) violacoes.push({ regra: 'G10', arquivo, detalhe: 'arquivo sem uso' })
   }
 
   for (const caminho of CAMINHOS_FIXOS) {
