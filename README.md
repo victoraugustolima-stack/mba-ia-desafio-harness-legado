@@ -87,14 +87,15 @@ Testes que precisam da cópia no ar: `./balcao caixa-preta` (contrato da API) e 
 | P2 | `@prisma/client` só em `api/src/repositories/` | `harness/arquitetura.mjs` |
 | P3 | chamada de rede no front só em `web/src/api/` | `harness/arquitetura.mjs` |
 | P4 | pastas e entradas fixas não somem | `harness/arquitetura.mjs` |
+| P5 | nenhum `import()` ou `require()` com caminho calculado em tempo de execução | `harness/arquitetura.mjs` |
 
-`harness/arquitetura.mjs` lê a AST com o compilador do TypeScript, porque G6 e G8 contam também imports só de tipo, que somem na compilação. A motivação das regras P1 a P4 está em [docs/gates.md](docs/gates.md#regras-próprias).
+`harness/arquitetura.mjs` lê a AST com o compilador do TypeScript, porque G6 e G8 contam também imports só de tipo, que somem na compilação. A motivação das regras P1 a P5 está em [docs/gates.md](docs/gates.md#regras-próprias).
 
 O hook `.githooks/pre-commit` roda tipos, lint e arquitetura antes de cada commit, sobre o que está no `git add`.
 
 ### Exemplos de violação das regras próprias
 
-P1, P2 e P3 têm exemplos no formato do kit, em `kit-gates/violacoes/P0*`. Com o `git status` limpo, cada comando planta a violação, roda os gates e desfaz:
+P1, P2, P3 e P5 têm exemplos no formato do kit, em `kit-gates/violacoes/P0*`. Com o `git status` limpo, cada comando planta a violação, roda os gates e desfaz:
 
 ```bash
 bash kit-gates/verificar.sh . "./balcao gates" P1
@@ -106,6 +107,10 @@ bash kit-gates/verificar.sh . "./balcao gates" P2
 
 ```bash
 bash kit-gates/verificar.sh . "./balcao gates" P3
+```
+
+```bash
+bash kit-gates/verificar.sh . "./balcao gates" P5
 ```
 
 O resultado esperado é `barrada`. Sem a regra no fim, o kit roda as violações de G1 a G10 e as próprias.

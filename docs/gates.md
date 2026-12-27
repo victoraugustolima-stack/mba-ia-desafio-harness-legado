@@ -14,7 +14,7 @@
 | G8 | `web/` importando de `api/` | declarar no front o tipo do contrato |
 | G9 | import circular, inclusive só de tipo | mover o que é comum para um terceiro módulo |
 | G10 | arquivo, export ou dependência sem uso | apagar |
-| P1 a P4 | regras próprias, abaixo | |
+| P1 a P5 | regras próprias, abaixo | |
 
 ## Regras próprias
 
@@ -26,11 +26,14 @@
 
 **P4: pastas e entradas fixas não somem.** O enunciado fixa pastas como `api/src/config/` e entradas como `web/src/main.tsx`. Um agente apagou uma delas sem querer durante a refatoração (veja `docs/incidentes.md`).
 
+**P5: import dinâmico só com caminho que dá para ler no código.** Com `import(nome)`, em que `nome` vem de fora, nenhuma regra de camada tem como saber o que é carregado. Texto literal e `const` do próprio arquivo continuam valendo, e as outras regras os seguem.
+
 ## Ferramentas
 
 - `harness/gates.mjs`: orquestra e formata a lista final.
-- `harness/arquitetura.mjs`: G4 a G9 e P1 a P4, sobre a AST do TypeScript. Enxerga import de valor e de tipo, `export from`, `import()`, `require` e `import('x').Tipo`, inclusive em testes.
+- `harness/arquitetura.mjs`: G4 a G9 e P1 a P5, sobre a AST do TypeScript. Enxerga import de valor e de tipo, `export from`, `import()`, `require` e `import('x').Tipo`, inclusive em testes.
 - `harness/eslint.config.mjs`: G2. Com `noInlineConfig`, `eslint-disable` não tem efeito.
+- `harness/reporter-vitest.mjs`: G3. Leva para a lista também rejeição não tratada, com o arquivo do teste.
 - `api/knip.json` e `web/knip.json`: G10. Arquivo que não é JS/TS é conferido em `harness/arquitetura.mjs`.
 
 As ferramentas ficam em `harness/`, com `package.json` próprio, para não contarem como dependência de `api/` nem de `web/`.

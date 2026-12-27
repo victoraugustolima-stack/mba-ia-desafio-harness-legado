@@ -15,7 +15,7 @@ bash kit-gates/verificar.sh . "<seu comando de gates>"
 bash kit-gates/verificar.sh . "<seu comando de gates>" G4
 ```
 
-A regra no fim (ex.: `G4`) é opcional e roda só as violações dela. Além de G1 a G10, a pasta `violacoes/` traz exemplos das regras próprias P1 a P3. O kit usa Bash, Git e npm, e roda no Linux e no macOS. Os logs de cada rodada ficam numa pasta temporária, informada no fim. Se você apertar Ctrl+C, a violação em andamento é desfeita.
+A regra no fim (ex.: `G4`) é opcional e roda só as violações dela. Além de G1 a G10, a pasta `violacoes/` traz exemplos das regras próprias P1, P2, P3 e P5. O kit usa Bash, Git e npm, e roda no Linux e no macOS. Os logs de cada rodada ficam numa pasta temporária, informada no fim. Se você apertar Ctrl+C, a violação em andamento é desfeita.
 
 ## Formato de saída esperado
 
