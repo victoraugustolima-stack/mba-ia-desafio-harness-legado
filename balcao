@@ -227,6 +227,11 @@ case "$comando" in
     pasta=$1
     shift
     node_avulso npm --prefix "$pasta" "$@"
+    lock="$pasta/package-lock.json"
+    if git -C "$RAIZ" cat-file -e "HEAD:$lock" 2>/dev/null && ! git -C "$RAIZ" diff --quiet HEAD -- "$lock"; then
+      git -C "$RAIZ" show "HEAD:$lock" | docker run --rm -i -u "$BALCAO_UID" -v "$RAIZ:/repo" -w /repo \
+        "$BALCAO_NODE_IMAGE" node harness/limpar-lock.mjs "$pasta"
+    fi
     ;;
   compose)
     exigir_docker
