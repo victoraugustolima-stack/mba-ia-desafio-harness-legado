@@ -1,15 +1,21 @@
-// Regras de fronteira (G4 a G9 e P1 a P3), lidas da AST do TypeScript.
+// Regras de fronteira (G4 a G9 e P1 a P4), lidas da AST do TypeScript.
 // Conta toda forma de import: valor, só de tipo, export-from, import(), require e import('x').Tipo.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 
 const EXTENSOES = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
 const PASTAS_FORA = new Set(['node_modules', 'dist'])
 
+const CAMINHOS_FIXOS = [
+  ...['config', 'domain', 'http', 'services', 'repositories', 'integrations'].map((pasta) => `api/src/${pasta}`),
+  ...['api/src/main.ts', 'api/src/jobs/triage-worker.ts', 'web/src', 'web/src/main.tsx'],
+]
+
 const dentro = (arquivo, pasta) => arquivo === pasta || arquivo.startsWith(`${pasta}/`)
 
 function listar(pasta) {
+  if (!existsSync(pasta)) return []
   return readdirSync(pasta, { withFileTypes: true }).flatMap((item) => {
     const caminho = path.join(pasta, item.name)
     if (item.isDirectory()) return PASTAS_FORA.has(item.name) ? [] : listar(caminho)
@@ -223,10 +229,8 @@ export function verificarArquitetura(raiz) {
     }
   }
 
-  for (const pasta of ['api/src', 'web/src']) {
-    if (!existsSync(path.join(raiz, pasta)) || !statSync(path.join(raiz, pasta)).isDirectory()) {
-      throw new Error(`pasta fixa ausente: ${pasta}`)
-    }
+  for (const caminho of CAMINHOS_FIXOS) {
+    if (!existsSync(path.join(raiz, caminho))) violacoes.push({ regra: 'P4', arquivo: caminho, detalhe: 'pasta ou entrada fixa sumiu' })
   }
   return violacoes
 }

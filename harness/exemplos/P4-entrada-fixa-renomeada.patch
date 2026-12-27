@@ -1,0 +1,4 @@
+diff --git a/web/src/main.tsx b/web/src/entrada.tsx
+similarity index 100%
+rename from web/src/main.tsx
+rename to web/src/entrada.tsx

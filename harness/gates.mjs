@@ -130,7 +130,7 @@ const VERIFICACOES = {
   tipos: { regras: 'G1', rodar: async () => (await Promise.all(['api', 'web'].map(tipos))).flat() },
   lint: { regras: 'G2', rodar: lint },
   testes: { regras: 'G3', rodar: testes },
-  arquitetura: { regras: 'G4-G9, P1-P3', rodar: async () => verificarArquitetura(raiz) },
+  arquitetura: { regras: 'G4-G9, P1-P4', rodar: async () => verificarArquitetura(raiz) },
   sobras: { regras: 'G10', rodar: async () => (await Promise.all(['api', 'web'].map(sobras))).flat() },
 }
 
