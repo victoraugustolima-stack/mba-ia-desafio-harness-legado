@@ -92,17 +92,19 @@ preparar_dependencias() {
   if ! node_avulso test -f /repo/balcao; then
     erro "o Docker não enxerga $RAIZ. Compartilhe essa pasta com o Docker ou clone dentro da sua pasta de usuário."
   fi
-  node_avulso node harness/instalar.mjs --checar && return 0
-  # npm ci apaga node_modules: quem estiver usando para antes e volta depois.
-  local servico rodando=""
+  local velhos servico rodando="" codigo=0
+  velhos=$(node_avulso node harness/instalar.mjs --checar)
+  [ -n "$velhos" ] || return 0
+  # npm ci apaga node_modules: quem usa o pacote para antes e volta depois, mesmo se a instalação falhar.
   for servico in $(compose ps --status running --services 2>/dev/null); do
-    case "$servico" in api | worker | web) rodando="$rodando $servico" ;; esac
+    case "$servico:$velhos" in api:*api* | worker:*api* | web:*web*) rodando="$rodando $servico" ;; esac
   done
   # shellcheck disable=SC2086
   [ -z "$rodando" ] || compose stop $rodando >/dev/null 2>&1
-  node_avulso node harness/instalar.mjs
+  node_avulso node harness/instalar.mjs || codigo=$?
   # shellcheck disable=SC2086
-  [ -z "$rodando" ] || compose start $rodando >/dev/null 2>&1
+  [ -z "$rodando" ] || compose start $rodando >/dev/null 2>&1 || true
+  [ "$codigo" = 0 ] || erro "a instalação de dependências falhou."
 }
 
 ativar_hook() {
@@ -175,11 +177,10 @@ derrubar() {
 
 # Confere o que está no index do Git, e não a pasta: um "git add" parcial não engana o hook.
 gates_do_indice() {
-  local foto projeto codigo=0
+  local projeto codigo=0
   mkdir -p "$ESTADO"
   foto=$(mktemp -d "$ESTADO/indice.XXXXXX")
-  # shellcheck disable=SC2064
-  trap "rm -rf '$foto'" EXIT
+  trap 'rm -rf "$foto"' EXIT
   git -C "$RAIZ" checkout-index --all --prefix="$foto/"
   local volumes=(-v "$foto:/repo")
   for projeto in harness api web; do

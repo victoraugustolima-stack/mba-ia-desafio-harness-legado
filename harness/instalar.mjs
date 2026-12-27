@@ -1,6 +1,6 @@
 // Instala dependências (npm ci) e gera o Prisma Client, só quando o lockfile ou o schema mudou.
 // Uso: node harness/instalar.mjs [--checar] [pacotes...]
-// --checar: não instala nada; sai com 1 se alguma instalação está faltando ou velha.
+// --checar: não instala nada; só lista os pacotes com instalação faltando ou velha.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -41,7 +41,10 @@ async function instalar(pacote) {
 }
 
 const velhos = pacotes.filter((p) => !emDia(p))
-if (checar) process.exit(velhos.length ? 1 : 0)
+if (checar) {
+  console.log(velhos.join(' '))
+  process.exit(0)
+}
 
 const resultados = await Promise.allSettled(velhos.map(instalar))
 const falhas = resultados.filter((r) => r.status === 'rejected')

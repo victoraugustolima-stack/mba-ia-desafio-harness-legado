@@ -1,0 +1,3 @@
+export async function carregar(nome: string): Promise<unknown> {
+  return import(`../repositories/${nome}`)
+}

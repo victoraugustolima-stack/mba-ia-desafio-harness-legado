@@ -1,11 +1,12 @@
-// Regras de fronteira (G4 a G9 e P1 a P4), lidas da AST do TypeScript.
+// Regras de fronteira (G4 a G9 e P1 a P5), lidas da AST do TypeScript.
 // Conta toda forma de import: valor, só de tipo, export-from, import(), require e import('x').Tipo.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 
 const EXTENSOES = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
-const PASTAS_FORA = new Set(['node_modules', 'dist'])
+// Só a saída de build da raiz de cada projeto: uma pasta "dist" dentro de src/ é código como outro qualquer.
+const ehBuild = (pasta) => /(^|\/)(api|web)\/dist$/.test(pasta)
 
 const CAMINHOS_FIXOS = [
   ...['config', 'domain', 'http', 'services', 'repositories', 'integrations'].map((pasta) => `api/src/${pasta}`),
@@ -18,7 +19,7 @@ function listar(pasta, extensoes = EXTENSOES) {
   if (!existsSync(pasta)) return []
   return readdirSync(pasta, { withFileTypes: true }).flatMap((item) => {
     const caminho = path.join(pasta, item.name)
-    if (item.isDirectory()) return PASTAS_FORA.has(item.name) ? [] : listar(caminho, extensoes)
+    if (item.isDirectory()) return item.name === 'node_modules' || ehBuild(caminho) ? [] : listar(caminho, extensoes)
     return extensoes.test(item.name) ? [caminho] : []
   })
 }
@@ -73,8 +74,32 @@ function analisar(raiz, arquivo, resolver) {
   const texto = readFileSync(arquivo, 'utf8')
   const fonte = ts.createSourceFile(arquivo, texto, ts.ScriptTarget.Latest, true)
   const linhaDe = (pos) => fonte.getLineAndCharacterOfPosition(pos).line + 1
-  const fatos = { arquivo: path.relative(raiz, arquivo), imports: [], env: [], enderecos: [], rede: [], express: [] }
+  const fatos = { arquivo: path.relative(raiz, arquivo), imports: [], env: [], enderecos: [], rede: [], express: [], calculados: [] }
   const processos = new Set(['process'])
+
+  // Valor de uma expressão de texto feita só de literais e const do próprio arquivo; null se não der para saber.
+  const constantes = new Map()
+  function valorDe(no) {
+    if (ehTexto(no)) return no.text
+    if (ts.isParenthesizedExpression(no) || ts.isAsExpression(no) || ts.isSatisfiesExpression(no)) return valorDe(no.expression)
+    if (ts.isIdentifier(no)) return constantes.get(no.text) ?? null
+    if (ts.isTemplateExpression(no)) {
+      const partes = no.templateSpans.map((s) => [valorDe(s.expression), s.literal.text])
+      return partes.some(([v]) => v === null) ? null : no.head.text + partes.flat().join('')
+    }
+    if (ts.isBinaryExpression(no) && no.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      const [a, b] = [valorDe(no.left), valorDe(no.right)]
+      return a === null || b === null ? null : a + b
+    }
+    return null
+  }
+  ;(function coletar(no) {
+    if (ts.isVariableDeclaration(no) && ts.isIdentifier(no.name) && no.initializer && no.parent.flags & ts.NodeFlags.Const) {
+      const valor = valorDe(no.initializer)
+      if (valor !== null) constantes.set(no.name.text, valor)
+    }
+    ts.forEachChild(no, coletar)
+  })(fonte)
 
   const importar = (especificador, pos) =>
     fatos.imports.push({ especificador, linha: linhaDe(pos), ...resolver(especificador, arquivo) })
@@ -103,14 +128,23 @@ function analisar(raiz, arquivo, resolver) {
       importar(no.moduleSpecifier.text, no.getStart())
       if (ts.isImportDeclaration(no)) return
     }
-    if (ts.isExternalModuleReference(no) && ehTexto(no.expression)) importar(no.expression.text, no.getStart())
+    if (ts.isExternalModuleReference(no) && ehTexto(no.expression)) {
+      importar(no.expression.text, no.getStart())
+      if (/^(node:)?process$/.test(no.expression.text)) fatos.env.push({ linha: linhaDe(no.getStart()), tipo: 'process' })
+    }
     if (ts.isImportTypeNode(no) && ts.isLiteralTypeNode(no.argument)) importar(no.argument.literal.text, no.getStart())
     if (ts.isCallExpression(no)) {
       const alvo = no.expression
       const texto = alvo.getText(fonte)
       const carrega =
         alvo.kind === ts.SyntaxKind.ImportKeyword || /(^|\.)require(\.resolve)?$/.test(texto) || texto === 'vi.importActual'
-      if (carrega && ehTexto(no.arguments[0])) importar(no.arguments[0].text, no.getStart())
+      if (carrega && no.arguments[0]) {
+        const especificador = valorDe(no.arguments[0])
+        if (especificador === null) fatos.calculados.push({ linha: linhaDe(no.getStart()) })
+        else importar(especificador, no.getStart())
+        // Fora do import comum, carregar o módulo process só serve para chegar ao ambiente.
+        if (/^(node:)?process$/.test(especificador ?? '')) fatos.env.push({ linha: linhaDe(no.getStart()), tipo: 'process' })
+      }
       if (texto === 'import.meta.glob' && no.arguments[0]) {
         const padroes = ts.isArrayLiteralExpression(no.arguments[0]) ? no.arguments[0].elements : [no.arguments[0]]
         for (const p of padroes) if (ehTexto(p)) importar(p.text, no.getStart())
@@ -148,7 +182,7 @@ function analisar(raiz, arquivo, resolver) {
   visitar(fonte)
 
   // Tags do JSDoc que fazem o knip ignorar um export sem uso.
-  const etiqueta = /^\s*(?:\/\*)?\*+\s*@(public|beta|alias|internal|knipignore)\b/m.exec(texto)
+  const etiqueta = /(?<=^|[\s*/])@(public|beta|alias|internal|knipignore)\b/m.exec(texto)
   fatos.escondido = etiqueta ? { linha: linhaDe(etiqueta.index), nome: `@${etiqueta[1]}` } : null
   return fatos
 }
@@ -186,7 +220,7 @@ export function verificarArquitetura(raiz) {
     return listar(path.join(raiz, projeto)).map((arquivo) => analisar(raiz, arquivo, resolver))
   })
 
-  for (const { arquivo, imports, env, enderecos, rede, express, escondido } of fatos) {
+  for (const { arquivo, imports, env, enderecos, rede, express, calculados, escondido } of fatos) {
     const em = (pasta) => dentro(arquivo, pasta)
     const acusar = (regra, linha, detalhe) => violacoes.push({ regra, arquivo, detalhe: `linha ${linha}: ${detalhe}` })
 
@@ -215,6 +249,7 @@ export function verificarArquitetura(raiz) {
     if (em('web/src') && !em('web/src/api')) {
       for (const { linha, nome } of rede) acusar('P3', linha, `usa ${nome} fora de web/src/api/`)
     }
+    for (const { linha } of calculados) acusar('P5', linha, 'import com caminho calculado: nenhuma regra de camada consegue conferir')
     if (escondido) acusar('G10', escondido.linha, `${escondido.nome} esconde export sem uso`)
   }
 

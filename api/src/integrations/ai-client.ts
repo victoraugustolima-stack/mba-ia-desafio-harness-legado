@@ -89,7 +89,7 @@ export async function suggestReply(input: { customerName: string; title: string;
         { role: 'user', content: `Cliente: ${input.customerName}\nTítulo: ${input.title}\n\n${input.description}` },
       ],
     })
-    return completion.choices[0].message.content || ''
+    return completion.choices[0].message.content
   }
   return suggestReplyFake(input)
 }

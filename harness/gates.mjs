@@ -12,9 +12,9 @@ const ferramenta = (caminho) => path.join(raiz, 'harness/node_modules', caminho)
 const relativo = (arquivo) => path.relative(raiz, path.resolve(raiz, arquivo))
 const umaLinha = (texto) => String(texto).replace(/\u001b\[[0-9;]*m/g, '').replace(/\s+/g, ' ').trim().slice(0, 200)
 
-function node(args, cwd = raiz) {
+function node(args, cwd = raiz, env = {}) {
   return new Promise((resolve) => {
-    execFile(process.execPath, args, { cwd, maxBuffer: 256 * 1024 * 1024 }, (erro, stdout, stderr) =>
+    execFile(process.execPath, args, { cwd, env: { ...process.env, ...env }, maxBuffer: 256 * 1024 * 1024 }, (erro, stdout, stderr) =>
       resolve({ codigo: erro ? (erro.code ?? 1) : 0, stdout, stderr }),
     )
   })
@@ -29,11 +29,13 @@ function conferir(regra, alvo, violacoes, { codigo, stdout, stderr }) {
 }
 
 async function tipos(projeto) {
-  const r = await node(['node_modules/typescript/bin/tsc', '--noEmit', '--pretty', 'false'], path.join(raiz, projeto))
+  const r = await node(['node_modules/typescript/bin/tsc', '--noEmit', '--pretty', 'false', '--skipLibCheck', 'false'], path.join(raiz, projeto))
   const violacoes = []
   for (const linha of r.stdout.split('\n')) {
     const achado = /^(\S.*?)\((\d+),\d+\): error (TS\d+): (.*)$/.exec(linha)
-    if (achado) {
+    // skipLibCheck esconderia também os .d.ts do projeto; aqui só os de node_modules ficam de fora.
+    if (achado?.[1].includes('node_modules/')) r.codigo = 0
+    else if (achado) {
       violacoes.push({
         regra: 'G1',
         arquivo: path.join(projeto, achado[1]),
@@ -68,24 +70,24 @@ async function lint() {
 async function testes() {
   const pasta = mkdtempSync(path.join(os.tmpdir(), 'gates-'))
   const saida = path.join(pasta, 'vitest.json')
+  const reporter = path.join(raiz, 'harness/reporter-vitest.mjs')
   const r = await node(
-    ['node_modules/vitest/vitest.mjs', 'run', '--allowOnly=false', '--reporter=json', `--outputFile=${saida}`],
+    ['node_modules/vitest/vitest.mjs', 'run', '--allowOnly=false', `--reporter=${reporter}`],
     path.join(raiz, 'api'),
+    { GATES_SAIDA: saida },
   )
-  let resultado = { testResults: [] }
+  let falhas = []
   try {
-    resultado = JSON.parse(readFileSync(saida, 'utf8'))
+    falhas = JSON.parse(readFileSync(saida, 'utf8'))
   } catch {
     r.codigo ||= 1
   }
   rmSync(pasta, { recursive: true, force: true })
-  const violacoes = resultado.testResults
-    .filter((t) => t.status !== 'passed')
-    .flatMap((t) => {
-      const falhos = t.assertionResults.filter((a) => a.status === 'failed')
-      const detalhes = falhos.length ? falhos.map((a) => `${a.fullName}: ${a.failureMessages[0] ?? ''}`) : [t.message]
-      return detalhes.map((d) => ({ regra: 'G3', arquivo: relativo(t.name), detalhe: umaLinha(d) }))
-    })
+  const violacoes = falhas.map(({ arquivo, detalhe }) => ({
+    regra: 'G3',
+    arquivo: arquivo ? relativo(arquivo) : 'api/vitest.config.mts',
+    detalhe: umaLinha(detalhe),
+  }))
   return conferir('G3', 'api/vitest.config.mts', violacoes, r)
 }
 
@@ -130,7 +132,7 @@ const VERIFICACOES = {
   tipos: { regras: 'G1', rodar: async () => (await Promise.all(['api', 'web'].map(tipos))).flat() },
   lint: { regras: 'G2', rodar: lint },
   testes: { regras: 'G3', rodar: testes },
-  arquitetura: { regras: 'G4-G9, P1-P4', rodar: async () => verificarArquitetura(raiz) },
+  arquitetura: { regras: 'G4-G9, P1-P5', rodar: async () => verificarArquitetura(raiz) },
   sobras: { regras: 'G10', rodar: async () => (await Promise.all(['api', 'web'].map(sobras))).flat() },
 }
 
