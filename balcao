@@ -107,7 +107,14 @@ preparar_dependencias() {
 
 ativar_hook() {
   git -C "$RAIZ" rev-parse --git-dir >/dev/null 2>&1 || return 0
-  git -C "$RAIZ" config core.hooksPath .githooks
+  # As worktrees dividem o .git/config: se outra cópia estiver gravando, espera a vez.
+  local tentativa
+  for tentativa in 1 2 3 4 5 6 7 8 9 10; do
+    [ "$(git -C "$RAIZ" config --local --get core.hooksPath)" = .githooks ] && return 0
+    git -C "$RAIZ" config --local core.hooksPath .githooks 2>/dev/null && return 0
+    sleep 0.3
+  done
+  erro "não consegui ativar o hook do Git: .git/config está travado."
 }
 
 informar() {
