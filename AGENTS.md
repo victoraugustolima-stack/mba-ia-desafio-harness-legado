@@ -28,8 +28,8 @@ Tudo passa pelo `./balcao`, que roda em container. Não rode `npm`, `docker comp
 
 ## Regras de camada (os gates cobram)
 
-- `api/src/http/` fala com `services/`, nunca com `repositories/` nem com o Prisma.
-- `api/src/services/` não conhece Express, Multer nem `http/`; erro de negócio é `AppError`, de `api/src/domain/errors.ts`.
+- `api/src/http/` fala com `api/src/services/`, nunca com `api/src/repositories/` nem com o Prisma.
+- `api/src/services/` não conhece Express, Multer nem `api/src/http/`; erro de negócio é `AppError`, de `api/src/domain/errors.ts`.
 - `@prisma/client` só em `api/src/repositories/`; `openai` só em `api/src/integrations/`.
 - `api/src/main.ts` é o único lugar que liga repositórios, serviços e HTTP.
 - Ambiente só em `api/src/config/` e `web/src/config/`, sem endereço fixo no código.
