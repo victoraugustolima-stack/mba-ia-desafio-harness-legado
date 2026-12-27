@@ -5,4 +5,9 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
 })
 
-export const env = schema.parse(process.env)
+const env = schema.parse(process.env)
+
+export const databaseConfig = {
+  url: env.DATABASE_URL,
+  verbose: env.NODE_ENV === 'development',
+}

@@ -1,7 +1,13 @@
+import { API_URL } from '../config/env'
 import { apiFetch, getToken } from './client'
-import type { TicketCategory, TicketPriority, TicketStatus, TriageStatus } from '../../../api/src/domain/ticket'
 
-export type Ticket = {
+// Contrato da API visto pelo front. Não importa de api/: os dois lados só se falam por HTTP.
+type TicketStatus = 'open' | 'in_progress' | 'resolved'
+export type TicketCategory = 'billing' | 'technical' | 'account' | 'other'
+export type TicketPriority = 'low' | 'medium' | 'high' | 'urgent'
+export type TriageStatus = 'pending' | 'done' | 'failed'
+
+type Ticket = {
   id: string
   title: string
   description: string
@@ -15,7 +21,7 @@ export type Ticket = {
   updatedAt: string
 }
 
-export type Reply = {
+type Reply = {
   id: string
   ticketId: string
   authorId: string
@@ -76,7 +82,7 @@ export function suggestReply(id: string) {
 export async function uploadAttachment(id: string, file: File) {
   const form = new FormData()
   form.append('file', file)
-  const res = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:4000'}/api/tickets/${id}/attachments`, {
+  const res = await fetch(`${API_URL}/api/tickets/${id}/attachments`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${getToken()}` },
     body: form,
@@ -84,4 +90,11 @@ export async function uploadAttachment(id: string, file: File) {
   const data = await res.json()
   if (!res.ok) throw new Error(data.message || 'Falha no upload')
   return data as Attachment
+}
+
+export async function downloadAttachment(id: string): Promise<Blob | null> {
+  const res = await fetch(`${API_URL}/api/attachments/${id}/download`, {
+    headers: { Authorization: `Bearer ${getToken()}` },
+  })
+  return res.ok ? res.blob() : null
 }
