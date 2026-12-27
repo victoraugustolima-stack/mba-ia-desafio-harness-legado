@@ -1,0 +1,4 @@
+export async function apiResponde(): Promise<boolean> {
+  const res = await fetch('/api/health')
+  return res.ok
+}

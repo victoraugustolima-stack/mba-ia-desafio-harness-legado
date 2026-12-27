@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Ativado pelo ./balcao subir (core.hooksPath). Roda os gates de tipo (G1), lint (G2) e arquitetura (G4 a G9, P1 a P3)
+# sobre o que vai entrar no commit. Testes (G3) e sobras (G10) ficam para o ./balcao gates completo:
+# um commit parcial pode ter um arquivo que só o commit seguinte vai usar.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+if ! ./balcao gates --indice --so tipos,lint,arquitetura; then
+  echo
+  echo "Commit bloqueado pelos gates acima." >&2
+  exit 1
+fi

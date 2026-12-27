@@ -24,7 +24,8 @@ Uso: ./balcao <comando>
   subir                     sobe banco, API, worker e front desta cópia (pode repetir)
   derrubar [--limpar]       derruba esta cópia; --limpar também apaga o banco e os anexos dela
   info                      mostra endereços, banco e pasta de anexos desta cópia
-  gates [--so a,b]          roda os gates (tipos, lint, testes, arquitetura, sobras)
+  gates [--indice] [--so x] roda os gates; x: tipos,lint,testes,arquitetura,sobras
+                            --indice confere o que está no "git add", e não a pasta (vem antes de --so)
   caixa-preta               roda a suíte blackbox/ contra esta cópia (precisa estar no ar)
   integracao                roda api/test/integration num banco de teste desta cópia
   npm <pasta> <args...>     roda npm no container; ex.: ./balcao npm api install --save-dev x
@@ -158,6 +159,24 @@ derrubar() {
   fi
 }
 
+# Confere o que está no index do Git, e não a pasta: um "git add" parcial não engana o hook.
+gates_do_indice() {
+  local foto projeto codigo=0
+  mkdir -p "$ESTADO"
+  foto=$(mktemp -d "$ESTADO/indice.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "rm -rf '$foto'" EXIT
+  git -C "$RAIZ" checkout-index --all --prefix="$foto/"
+  local volumes=(-v "$foto:/repo")
+  for projeto in harness api web; do
+    mkdir -p "$foto/$projeto/node_modules"
+    volumes+=(-v "$RAIZ/$projeto/node_modules:/repo/$projeto/node_modules")
+  done
+  docker run --rm --init -u "$BALCAO_UID" -e HOME=/tmp "${volumes[@]}" -w /repo "$BALCAO_NODE_IMAGE" \
+    node harness/gates.mjs "$@" || codigo=$?
+  return "$codigo"
+}
+
 exigir_no_ar() {
   exigir_docker
   carregar_portas
@@ -178,6 +197,16 @@ case "$comando" in
     exigir_no_ar api
     compose run --rm -T --no-deps -e API_URL=http://api:4000 -w /repo/blackbox ferramentas \
       sh -c 'node ../harness/instalar.mjs blackbox && npm test --silent'
+    ;;
+  gates)
+    exigir_docker
+    preparar_dependencias
+    if [ "${1:-}" = "--indice" ]; then
+      shift
+      gates_do_indice "$@"
+    else
+      node_avulso node harness/gates.mjs "$@"
+    fi
     ;;
   integracao)
     exigir_no_ar db
