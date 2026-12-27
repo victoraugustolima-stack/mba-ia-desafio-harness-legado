@@ -77,29 +77,40 @@ function analisar(raiz, arquivo, resolver) {
   const fatos = { arquivo: path.relative(raiz, arquivo), imports: [], env: [], enderecos: [], rede: [], express: [], calculados: [] }
   const processos = new Set(['process'])
 
+  // Inicializador do const que o identificador enxerga, do escopo mais próximo para fora.
+  function constanteDe(id) {
+    for (let escopo = id.parent; escopo; escopo = escopo.parent) {
+      if (escopo.parameters?.some((p) => p.name.getText(fonte) === id.text)) return null
+      for (const instrucao of escopo.statements ?? []) {
+        if (!ts.isVariableStatement(instrucao)) continue
+        const { flags, declarations } = instrucao.declarationList
+        const achada = declarations.find((d) => ts.isIdentifier(d.name) && d.name.text === id.text)
+        if (achada) return flags & ts.NodeFlags.Const && achada.initializer ? achada.initializer : null
+      }
+    }
+    return null
+  }
+
   // Valor de uma expressão de texto feita só de literais e const do próprio arquivo; null se não der para saber.
-  const constantes = new Map()
-  function valorDe(no) {
+  function valorDe(no, vistos = new Set()) {
+    if (vistos.has(no)) return null
+    vistos = new Set(vistos).add(no)
     if (ehTexto(no)) return no.text
-    if (ts.isParenthesizedExpression(no) || ts.isAsExpression(no) || ts.isSatisfiesExpression(no)) return valorDe(no.expression)
-    if (ts.isIdentifier(no)) return constantes.get(no.text) ?? null
+    if (ts.isParenthesizedExpression(no) || ts.isAsExpression(no) || ts.isSatisfiesExpression(no)) return valorDe(no.expression, vistos)
+    if (ts.isIdentifier(no)) {
+      const inicial = constanteDe(no)
+      return inicial ? valorDe(inicial, vistos) : null
+    }
     if (ts.isTemplateExpression(no)) {
-      const partes = no.templateSpans.map((s) => [valorDe(s.expression), s.literal.text])
+      const partes = no.templateSpans.map((s) => [valorDe(s.expression, vistos), s.literal.text])
       return partes.some(([v]) => v === null) ? null : no.head.text + partes.flat().join('')
     }
     if (ts.isBinaryExpression(no) && no.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-      const [a, b] = [valorDe(no.left), valorDe(no.right)]
+      const [a, b] = [valorDe(no.left, vistos), valorDe(no.right, vistos)]
       return a === null || b === null ? null : a + b
     }
     return null
   }
-  ;(function coletar(no) {
-    if (ts.isVariableDeclaration(no) && ts.isIdentifier(no.name) && no.initializer && no.parent.flags & ts.NodeFlags.Const) {
-      const valor = valorDe(no.initializer)
-      if (valor !== null) constantes.set(no.name.text, valor)
-    }
-    ts.forEachChild(no, coletar)
-  })(fonte)
 
   const importar = (especificador, pos) =>
     fatos.imports.push({ especificador, linha: linhaDe(pos), ...resolver(especificador, arquivo) })
@@ -123,6 +134,12 @@ function analisar(raiz, arquivo, resolver) {
     }
   }
 
+  // Regra estrita de propósito: process já é global, e um módulo carregado assim pode ter o env lido em qualquer lugar.
+  const carregarProcess = (no) => {
+    const detalhe = 'carrega o módulo process dinamicamente; use o global process, sem env'
+    fatos.env.push({ linha: linhaDe(no.getStart()), tipo: 'process', detalhe })
+  }
+
   function visitar(no) {
     if ((ts.isImportDeclaration(no) || ts.isExportDeclaration(no)) && no.moduleSpecifier) {
       importar(no.moduleSpecifier.text, no.getStart())
@@ -130,7 +147,7 @@ function analisar(raiz, arquivo, resolver) {
     }
     if (ts.isExternalModuleReference(no) && ehTexto(no.expression)) {
       importar(no.expression.text, no.getStart())
-      if (/^(node:)?process$/.test(no.expression.text)) fatos.env.push({ linha: linhaDe(no.getStart()), tipo: 'process' })
+      if (/^(node:)?process$/.test(no.expression.text)) carregarProcess(no)
     }
     if (ts.isImportTypeNode(no) && ts.isLiteralTypeNode(no.argument)) importar(no.argument.literal.text, no.getStart())
     if (ts.isCallExpression(no)) {
@@ -142,8 +159,7 @@ function analisar(raiz, arquivo, resolver) {
         const especificador = valorDe(no.arguments[0])
         if (especificador === null) fatos.calculados.push({ linha: linhaDe(no.getStart()) })
         else importar(especificador, no.getStart())
-        // Fora do import comum, carregar o módulo process só serve para chegar ao ambiente.
-        if (/^(node:)?process$/.test(especificador ?? '')) fatos.env.push({ linha: linhaDe(no.getStart()), tipo: 'process' })
+        if (/^(node:)?process$/.test(especificador ?? '')) carregarProcess(no)
       }
       if (texto === 'import.meta.glob' && no.arguments[0]) {
         const padroes = ts.isArrayLiteralExpression(no.arguments[0]) ? no.arguments[0].elements : [no.arguments[0]]
@@ -238,9 +254,9 @@ export function verificarArquitetura(raiz) {
       }
       if (em('web/src') && !em('web/src/api') && pacotes.has('axios')) acusar('P3', linha, `${cita} fora de web/src/api/`)
     }
-    for (const { linha, tipo } of env) {
+    for (const { linha, tipo, detalhe } of env) {
       const proibido = tipo === 'process' ? em('api/src') && !em('api/src/config') : em('web/src') && !em('web/src/config')
-      if (proibido) acusar('G5', linha, `lê ${tipo}.env fora de config/`)
+      if (proibido) acusar('G5', linha, detalhe ?? `lê ${tipo}.env fora de config/`)
     }
     if (em('api/src/services')) for (const { linha } of express) acusar('G6', linha, 'usa o tipo global Express')
     if (em('api/src') || em('web/src')) {

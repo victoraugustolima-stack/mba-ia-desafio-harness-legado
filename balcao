@@ -103,7 +103,9 @@ preparar_dependencias() {
   [ -z "$rodando" ] || compose stop $rodando >/dev/null 2>&1
   node_avulso node harness/instalar.mjs || codigo=$?
   # shellcheck disable=SC2086
-  [ -z "$rodando" ] || compose start $rodando >/dev/null 2>&1 || true
+  if [ -n "$rodando" ] && ! compose start $rodando >/dev/null 2>&1; then
+    echo "AVISO: não consegui religar:$rodando. Rode ./balcao subir." >&2
+  fi
   [ "$codigo" = 0 ] || erro "a instalação de dependências falhou."
 }
 
